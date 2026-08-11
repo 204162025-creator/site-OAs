@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+
+ <!--
+
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~#
+#                           #
+#  Author:Kauan Fernandes   #
+#                           #
+#   By:Embalando SP         #
+#                           #
+#~~~~~~~~~~~~~~~~~~~~~~~~~~~#
+
+-->
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gerador de OAs/Abastencimento</title>
+
+    <!-- Libs Externas via CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.29/jspdf.plugin.autotable.min.js"></script>
+    
+    <!-- 🟢 LIB SHEETJS (XLSX) ADICIONADA AQUI -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <!-- Overlay de Autenticação -->
+    <div id="login-screen" class="login-overlay">
+        <div class="login-box">
+            <h2>Acesso ao Sistema</h2>
+            <p class="login-subtitle">Acesso Corporativo</p>
+            <div id="login-error" class="error-msg" style="display: none;"></div>
+            <form id="login-form">
+                <div class="form-group">
+                    <label for="login-email">E-mail:</label>
+                    <input type="email" id="login-email" required placeholder="Digite seu e-mail">
+                </div>
+                <div class="form-group">
+                    <label for="login-password">Senha:</label>
+                    <input type="password" id="login-password" required placeholder="******">
+                </div>
+                <button type="submit" class="btn btn-primary" style="width:100%;">Entrar</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Aplicação Principal -->
+    <div id="app-content" style="display: none;">
+        <header class="app-header">
+            <div class="header-container">
+                <h1>Módulo de Ordens de Abastecimento</h1>
+                <div class="header-meta">
+                    <span>Usuário: <strong id="user-display-email">...</strong></span>
+                    <span>Perfil: <strong id="user-display-role" class="badge-focus">...</strong></span>
+                    <button id="btn-logout" class="btn-logout">Sair</button>
+                </div>
+            </div>
+        </header>
+
+        <main class="app-container">
+            <!-- Cards de Métricas / Dashboard -->
+            <section class="dashboard-metrics" aria-label="Indicadores">
+                <div class="metric-card status-aberta">
+                    <h3>Abertas</h3>
+                    <div class="metric-value" id="count-aberta">0</div>
+                </div>
+                <div class="metric-card status-programada">
+                    <h3>Programadas</h3>
+                    <div class="metric-value" id="count-programada">0</div>
+                </div>
+                <div class="metric-card status-parcial">
+                    <h3>Atend. Parcial</h3>
+                    <div class="metric-value" id="count-parcial">0</div>
+                </div>
+                <div class="metric-card status-atendida">
+                    <h3>Atendidas</h3>
+                    <div class="metric-value" id="count-atendida">0</div>
+                </div>
+                <div class="metric-card status-parada">
+                    <h3>Paradas</h3>
+                    <div class="metric-value" id="count-parada">0</div>
+                </div>
+            </section>
+
+            <!-- Menu Guia Navegação -->
+            <nav class="tabs-navigation">
+                <button class="tab-button active" data-tab="tab-upload" id="nav-tab-upload">1. Importar Base</button>
+                <button class="tab-button" data-tab="tab-diagnostico" id="nav-tab-diag">2. Verif. Estoque (<span id="badge-diag">0</span>)</button>
+                <button class="tab-button" data-tab="tab-planejamento" id="nav-tab-plan">3. Geração OA's</button>
+                <button class="tab-button" data-tab="tab-controle" id="nav-tab-cont">4. Monitorar Atendimento</button>
+            </nav>
+
+            <!-- Conteúdo Dinâmico das Tabs -->
+            <div class="tabs-container">
+                <div class="tab-content active" id="tab-upload">
+                    <div class="tab-header-actions">
+                        <h2>Upload de Dados Logísticos</h2>
+                    </div>
+                    <div class="drop-zone" id="excel-drop-zone">
+                        <div class="drop-zone-content">
+                            <span class="upload-icon">⬇</span>
+                            <p><strong>Arraste o arquivo ou clique para selecionar</strong></p>
+                        </div>
+                        <input type="file" id="excel-file-input" accept=".xlsx, .xls, .csv" hidden>
+                    </div>
+                </div>
+
+                <div class="tab-content" id="tab-diagnostico">
+    <div class="tab-header-actions" style="margin-bottom: 15px;">
+        <h2>Fase de Diagnóstico (<span id="badge-diag-selecionados" style="color:#1e3a8a; font-weight:bold;">0</span> selecionados)</h2>
+        <button class="btn btn-primary" id="btn-avancar-planejamento">Avançar</button>
+    </div>
+    <div style="margin-bottom: 15px;">
+        <input type="text" id="search-input-diagnostico" class="form-control" placeholder="🔍 Pesquisar por código ou nome do produto no diagnóstico..." style="width: 100%; box-sizing: border-box;">
+    </div>
+    <div id="container-diagnostico" class="pipeline-column-full"></div>
+</div>
+
+                <div class="tab-content" id="tab-planejamento">
+                    <div class="tab-header-actions" style="margin-bottom: 15px;">
+                        <h2>Definição de Escopo (<span id="badge-plan-selecionados" style="color:#1e3a8a; font-weight:bold;">0</span> selecionados)</h2>
+                        <button class="btn btn-success" id="btn-gerar-lote">Confirmar Lote e Exportar PDF</button>
+                    </div>
+                    <div style="margin-bottom: 15px;">
+                        <input type="text" id="search-input-planejamento" class="form-control" placeholder="🔍 Pesquisar por código, nome do produto ou ID da ordem..." style="width: 100%; box-sizing: border-box;">
+                    </div>
+                    <div id="container-planejamento" class="pipeline-column-full"></div>
+                </div>
+
+                <div class="tab-content" id="tab-controle">
+                    <div class="tab-header-actions">
+                        <h2>Painel Operacional</h2>
+                    </div>
+                    
+                    <div class="search-filter-layout-row" style="margin-bottom: 20px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
+                        <input type="text" id="search-input-controle" class="form-control" placeholder="🔍 Pesquisar por código, nome do produto ou ID da ordem..." style="flex: 1; min-width: 250px;">
+                        
+                        <button id="btn-exportar-pdf-controle" class="btn btn-primary" style="background-color: #1e3a8a; height: 38px;">📄 Baixar PDF Selecionados</button>
+
+                        <div class="filter-buttons-group" style="display: flex; gap: 5px;">
+                            <button class="btn btn-filter" data-filter="todos" style="opacity: 1;">Todos</button>
+                            <button class="btn btn-filter" data-filter="aberta" style="opacity: 0.6;">Aberta</button>
+                            <button class="btn btn-filter" data-filter="programada" style="opacity: 0.6;">Programada</button>
+                            <button class="btn btn-filter" data-filter="parcial" style="opacity: 0.6;">Parcial</button>
+                            <button class="btn btn-filter" data-filter="atendida" style="opacity: 0.6;">Atendida</button>
+                            <button class="btn btn-filter" data-filter="parada" style="opacity: 0.6;">Parada</button>
+                        </div>
+                    </div>
+                    
+                    <div id="container-controle" class="pipeline-column-full"></div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Script de entrada usando ES Modules -->
+    <script type="module" src="app.js"></script>
+</body>
+</html>
